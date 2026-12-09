@@ -6,6 +6,10 @@ All notable changes to OSLO are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Test `radau5_last_step`.
+
 ## [1.1.2] - 2026-12-09
 
 ### Added
