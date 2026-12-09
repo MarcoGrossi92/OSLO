@@ -155,6 +155,8 @@ Each program checks its results and stops with a nonzero exit status when one is
 | `OSLO.options`        | `solout`, `hmax`, interrupting from `solout`, and the failure status when the step limit is reached   |
 | `OSLO.robertsonOMP`   | (with OpenMP) every solver from a parallel region on 4 threads: each result equal to the serial one   |
 | `OSLO.fatode_ros_disabled.*` | (ifx with OpenMP) `setup_odesolver` refuses each of FATODE's Rosenbrock solvers               |
+| `OSLO.sdirk4_jacobian_step` | `H-sdirk4` perturbs each variable for its finite-difference Jacobian by the step of double precision |
+| `OSLO.sdirk4_trial_nan` | `H-sdirk4` rejects a step whose trial state has no right-hand side (a NaN): no NaN returned, no false success |
 
 GitHub Actions (`.github/workflows/tests.yml`) builds OSLO and runs the suite on every pull request into `main`, in
 three configurations: gfortran with OpenMP and SUNDIALS, gfortran without either, and ifx with OpenMP and SUNDIALS.
@@ -240,7 +242,16 @@ Typical workflow:
 1. Fork the repo
 2. Create a feature branch
 3. Commit changes
-4. Open a pull request
+4. Open a pull request, with its entry under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## Releases
+
+A release is a tag `vX.Y.Z` on `main`, numbered by [Semantic Versioning](https://semver.org/); projects require OSLO by
+a range of releases (FLINT and MOSE take 1.1 or later 1.x). Its changes are listed in [CHANGELOG.md](CHANGELOG.md). To
+make one, rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, merge into `main` through a pull request, then tag the merge
+commit: `git tag vX.Y.Z origin/main && git push origin vX.Y.Z`. A pushed tag is never moved or deleted.
 
 ---
 
