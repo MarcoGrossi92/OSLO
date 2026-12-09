@@ -1074,6 +1074,13 @@ C       --- PREDICTIVE CONTROLLER OF GUSTAFSSON
          IF ((X+HNEW/QUOT1-XEND)*POSNEG.GE.0.D0) THEN
             H=XEND-X
             LAST=.TRUE.
+C --- A LAST STEP BELOW THE RESOLUTION OF X: THE STEP JUST ACCEPTED
+C --- ROUNDED ONTO XEND, THE INTEGRATION IS COMPLETE
+            IF (0.1D0*ABS(H).LE.ABS(X)*UROUND) THEN
+               H=HOPT
+               IDID=1
+               RETURN
+            END IF
          ELSE
             QT=HNEW/H 
             HHFAC=H
