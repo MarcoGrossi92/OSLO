@@ -6,14 +6,19 @@ All notable changes to OSLO are listed here. The format follows
 
 ## [Unreleased]
 
-## [1.1.2] - 2026-12-09
+## [1.1.2] - 2026-12-10
 
 ### Added
 
 - `CHANGELOG.md`, with the changes of every release since 1.0.0, and the release steps in the README.
+- Test `radau5_last_step`.
 
 ### Fixed
 
+- `H-radau5`: a step that rounded onto the end time without being flagged as the last one stopped the
+  integration with status -3 ("STEP SIZE TOO SMALL, H= 0") after the whole interval was integrated; it
+  now ends it with success. Seen with fast floating point (gfortran -O3 -ffast-math, ifx -O2), where the
+  end-of-interval test and the end of the step are rounded differently.
 - README: the test table lists the SDIRK4 tests.
 
 ## [1.1.1] - 2026-11-26
