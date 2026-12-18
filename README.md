@@ -158,6 +158,7 @@ Each program checks its results and stops with a nonzero exit status when one is
 | `OSLO.sdirk4_jacobian_step` | `H-sdirk4` perturbs each variable for its finite-difference Jacobian by the step of double precision |
 | `OSLO.sdirk4_trial_nan` | `H-sdirk4` rejects a step whose trial state has no right-hand side (a NaN): no NaN returned, no false success |
 | `OSLO.cvode_session` | Reuses CVODE resources across calls and keeps independent sessions isolated |
+| `OSLO.radau5_last_step` | H-radau5 ends every call at its end time with success, also when a step not flagged as the last one rounds onto it |
 
 GitHub Actions (`.github/workflows/tests.yml`) builds OSLO and runs the suite on every pull request into `main`, in
 three configurations: gfortran with OpenMP and SUNDIALS, gfortran without either, and ifx with OpenMP and SUNDIALS.
