@@ -39,9 +39,9 @@ program cvode_benchmark
 
   write(*,'(a)') '249-species diagonal stiff decay; 16 output intervals to t=0.16; median of 3 runs'
   write(*,'(a)') 'Path                           seconds     RHS calls   max error/tolerance'
-  call report('run_odesolver (fresh per call)', seconds(1,:), counts(1,1), final_ratio(1,1))
-  call report('session run (ReInit each call)', seconds(2,:), counts(2,1), final_ratio(2,1))
-  call report('session advance (preserve history)', seconds(3,:), counts(3,1), final_ratio(3,1))
+  call report('run_odesolver (fresh per call)', seconds(1,:), counts(1,:), final_ratio(1,:))
+  call report('session run (ReInit each call)', seconds(2,:), counts(2,:), final_ratio(2,:))
+  call report('session advance (preserve history)', seconds(3,:), counts(3,:), final_ratio(3,:))
   write(*,'(a,f8.2,a)') 'Fresh-per-call / session ReInit: ', median(seconds(1,:))/median(seconds(2,:)), 'x'
   write(*,'(a,f8.2,a)') 'Fresh-per-call / session advance: ', median(seconds(1,:))/median(seconds(3,:)), 'x'
 
@@ -67,7 +67,7 @@ contains
     case (1)
       call setup_odesolver(NSPEC, 'cvode', RT=RTOL, AT=ATOL)
     case (2, 3)
-      call session%initialize(NSPEC, err, RT=RTOL, AT=ATOL)
+      call session%initialize(NSPEC, err, RT=RTOL(1), AT=ATOL)
       if (err /= 0) error stop 'session initialization failed'
     end select
 
@@ -98,12 +98,18 @@ contains
     call session%destroy()
   end subroutine measure
 
-  subroutine report(label, samples, nfe, error_ratio)
+  subroutine report(label, samples, rhs_samples, error_ratios)
     character(len=*), intent(in) :: label
-    real(R8), intent(in) :: samples(:), error_ratio
-    integer(int64), intent(in) :: nfe
-    write(*,'(a36,2x,f9.4,2x,i10,2x,es12.3)') label, median(samples), nfe, error_ratio
+    real(R8), intent(in) :: samples(:), error_ratios(:)
+    integer(int64), intent(in) :: rhs_samples(:)
+    write(*,'(a36,2x,f9.4,2x,i10,2x,es12.3)') label, median(samples), median_count(rhs_samples), &
+      median(error_ratios)
   end subroutine report
+
+  integer(int64) function median_count(values)
+    integer(int64), intent(in) :: values(:)
+    median_count = sum(values) - minval(values) - maxval(values)
+  end function median_count
 
   real(R8) function median(values)
     real(R8), intent(in) :: values(:)

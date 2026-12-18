@@ -10,7 +10,7 @@ if(NOT FATODE_ROS_DISABLED)
 endif()
 # The persistent CVODE session API is available only in SUNDIALS builds
 if(NOT USE_SUNDIALS)
-  list(FILTER TESTS EXCLUDE REGEX "/cvode_session[.]f90$")
+  list(FILTER TESTS EXCLUDE REGEX "/cvode_session(_copy)?[.]f90$")
 endif()
 # The temporary benchmark harness is not part of the project test suite
 list(FILTER TESTS EXCLUDE REGEX "/cvode_benchmark_tmp[.]f90$")
@@ -42,6 +42,9 @@ foreach(TEST ${TESTS})
   # Each program checks its results and stops with a nonzero exit status when one is wrong
   if(NOT EXE_NAME STREQUAL "fatode_ros_disabled")
     add_test(NAME OSLO.${EXE_NAME} COMMAND ${EXE_NAME})
+  endif()
+  if(EXE_NAME STREQUAL "cvode_session_copy")
+    set_tests_properties(OSLO.cvode_session_copy PROPERTIES WILL_FAIL TRUE)
   endif()
 endforeach()
 

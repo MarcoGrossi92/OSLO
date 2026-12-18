@@ -2,6 +2,7 @@ program cvode_session_test
   use oslo
   use oslo_test_support
   implicit none
+  real(R8), parameter :: RTOL = 1.e-6_R8, OSC_RTOL = 1.e-8_R8
   real(R8), parameter :: RT(NROB) = 1.e-6_R8
   real(R8), parameter :: AT(NROB) = [1.e-12_R8, 1.e-18_R8, 1.e-12_R8]
   real(R8), parameter :: OSC_RT(2) = 1.e-8_R8, OSC_AT(2) = 1.e-10_R8
@@ -9,9 +10,9 @@ program cvode_session_test
   real(R8) :: y(NROB), y_osc(2), t, tout
   integer :: err
 
-  call chemistry%initialize(NROB, err, RT=RT, AT=AT)
+  call chemistry%initialize(NROB, err, RT=RTOL, AT=AT)
   call check(err == 0, 'initialize chemistry session')
-  call oscillator_session%initialize(2, err, RT=OSC_RT, AT=OSC_AT)
+  call oscillator_session%initialize(2, err, RT=OSC_RTOL, AT=OSC_AT)
   call check(err == 0, 'initialize oscillator session')
 
   y = [1._R8, 0._R8, 0._R8]

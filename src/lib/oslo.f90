@@ -161,8 +161,8 @@ module oslo
 
   integer, parameter :: CVODE_SESSION_INVALID = -10000
 
-  !> Owns CVODE memory for repeated integrations. Do not copy an initialized session.
-  type, public :: cvode_session_t
+  !> Owns CVODE memory for repeated integrations. Assignment is rejected.
+  type :: cvode_session_t
     private
     integer :: neq = 0
     real(R8) :: rtol = 1.e-4_R8
@@ -182,6 +182,8 @@ module oslo
     procedure :: run => run_cvode_session
     procedure :: advance => advance_cvode_session
     procedure :: destroy => destroy_cvode_session
+    procedure, private :: reject_cvode_session_assignment
+    generic, public :: assignment(=) => reject_cvode_session_assignment
     final :: finalize_cvode_session
   end type cvode_session_t
 # endif
@@ -622,14 +624,11 @@ subroutine initialize_cvode_session(session,n,err,RT,AT)
   class(cvode_session_t), intent(inout) :: session
   integer, intent(in) :: n
   integer, intent(out) :: err
-  real(R8), intent(in), optional :: RT(:), AT(:)
+  real(R8), intent(in), optional :: RT, AT(:)
 
   call session%destroy()
   err = CVODE_SESSION_INVALID
   if (n <= 0) return
-  if (present(RT)) then
-    if (size(RT) /= n) return
-  end if
   if (present(AT)) then
     if (size(AT) /= n) return
   end if
@@ -638,11 +637,20 @@ subroutine initialize_cvode_session(session,n,err,RT,AT)
   session%atol = 1.e-10_R8
   session%rtol = 1.e-4_R8
   if (present(AT)) session%atol = AT
-  if (present(RT)) session%rtol = RT(1)
+  if (present(RT)) session%rtol = RT
   session%neq = n
   session%ready = .true.
   err = 0
 end subroutine initialize_cvode_session
+
+
+subroutine reject_cvode_session_assignment(lhs,rhs)
+  class(cvode_session_t), intent(inout) :: lhs
+  class(cvode_session_t), intent(in) :: rhs
+
+  write(*,'(a)') 'CVODE session objects cannot be assigned'
+  stop 1
+end subroutine reject_cvode_session_assignment
 
 
 subroutine run_cvode_session(session,t1,t2,var,fcn,err,hmax)
@@ -865,7 +873,7 @@ recursive subroutine wrap_cvode(n,t1,t2,var,fcn,jac,IJAC,err,hmax,solout)
   external :: fcn
   type(cvode_session_t) :: session
 
-  call session%initialize(n,err,RT=RTOL,AT=ATOL)
+  call session%initialize(n,err,RT=RTOL(1),AT=ATOL)
   if (err /= 0) return
   call session%run(t1,t2,var,fcn,err,hmax)
   call session%destroy()

@@ -193,12 +193,14 @@ call run_odesolver(neq, t, tout, y, Fgeneral, err)
 
 SUNDIALS-enabled builds also provide a caller-owned CVODE session, reusing the SUNDIALS context, vectors, linear solver,
 and CVODE memory. `run` initializes or reinitializes CVODE with the supplied start time and state, for example when
-starting a different cell. `advance` continues the current integration without resetting its BDF history. Sessions own
-their resources; use separate sessions for independent integrations, and do not copy an initialized session. They are
-finalized automatically when they leave scope, or can be explicitly destroyed:
+starting a different cell. `advance` continues the current integration without resetting its BDF history. The relative
+tolerance is a scalar, as required by CVODE's scalar-vector tolerance mode; the absolute tolerance is a vector. Sessions
+own their resources and reject assignment; use separate sessions for independent integrations. They are finalized
+automatically when they leave scope, or can be explicitly destroyed:
 
 ```fortran
 type(cvode_session_t) :: cvode
+real(8) :: rtol, atol(neq)
 integer :: err
 call cvode%initialize(neq, err, RT=rtol, AT=atol)
 call cvode%run(t, tout, y, Fgeneral, err)
