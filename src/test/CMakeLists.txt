@@ -8,6 +8,12 @@ endif()
 if(NOT FATODE_ROS_DISABLED)
   list(FILTER TESTS EXCLUDE REGEX "/fatode_ros_disabled[.]f90$")
 endif()
+# The persistent CVODE session API is available only in SUNDIALS builds
+if(NOT USE_SUNDIALS)
+  list(FILTER TESTS EXCLUDE REGEX "/cvode_session[.]f90$")
+endif()
+# The temporary benchmark harness is not part of the project test suite
+list(FILTER TESTS EXCLUDE REGEX "/cvode_benchmark_tmp[.]f90$")
 
 set(TESTS ${TESTS} PARENT_SCOPE)
 set(EXECUTABLE_OUTPUT_PATH "${CMAKE_SOURCE_DIR}/bin/test")
