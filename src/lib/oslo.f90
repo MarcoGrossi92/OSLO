@@ -82,11 +82,24 @@ end module interface_definitions
 
 module oslo
   use, intrinsic :: iso_fortran_env, only : I4 => int32, R8 => real64
+# if defined(SUNDIALS)
+  use, intrinsic :: iso_c_binding
+  use fsundials_core_mod
+  use fcvodes_mod
+  use fnvector_serial_mod
+  use fsunmatrix_dense_mod
+  use fsunlinsol_dense_mod
+  use fsunnonlinsol_newton_mod
+# endif
   implicit none
   private
   public :: setup_odesolver
   public :: run_odesolver
   public :: no_jacobian
+# if defined(SUNDIALS)
+  public :: cvode_session_t
+  public :: CVODE_SESSION_INVALID
+# endif
 
   !> Concrete procedure pointing to one of the subroutine realizations
   procedure(solver_if), pointer :: run_odesolver
@@ -145,6 +158,34 @@ module oslo
     procedure(cvode_fcn_if), pointer, nopass :: fcn => null()
     integer :: neq = 0
   end type cvode_ctx_t
+
+  integer, parameter :: CVODE_SESSION_INVALID = -10000
+
+  !> Owns CVODE memory for repeated integrations. Assignment is rejected.
+  type :: cvode_session_t
+    private
+    integer :: neq = 0
+    real(R8) :: rtol = 1.e-4_R8
+    real(R8), allocatable :: atol(:)
+    logical :: ready = .false.
+    logical :: initialized = .false.
+    type(c_ptr) :: cvode_mem = c_null_ptr
+    type(c_ptr) :: sunctx = c_null_ptr
+    type(cvode_ctx_t), pointer :: ctx => null()
+    type(N_Vector), pointer :: sunvec_y => null()
+    type(N_Vector), pointer :: sunvec_av => null()
+    type(SUNMatrix), pointer :: sunmat_A => null()
+    type(SUNLinearSolver), pointer :: sunlinsol_LS => null()
+    type(SUNNonlinearSolver), pointer :: sunnonlin_NLS => null()
+  contains
+    procedure :: initialize => initialize_cvode_session
+    procedure :: run => run_cvode_session
+    procedure :: advance => advance_cvode_session
+    procedure :: destroy => destroy_cvode_session
+    procedure, private :: reject_cvode_session_assignment
+    generic, public :: assignment(=) => reject_cvode_session_assignment
+    final :: finalize_cvode_session
+  end type cvode_session_t
 # endif
 
 contains
@@ -578,16 +619,247 @@ recursive subroutine wrap_rk_FATODE(n,t1,t2,var,fcn,jac,IJAC,err,hmax,solout)
 end subroutine wrap_rk_FATODE
 
 # if defined(SUNDIALS)
+subroutine initialize_cvode_session(session,n,err,RT,AT)
+  implicit none
+  class(cvode_session_t), intent(inout) :: session
+  integer, intent(in) :: n
+  integer, intent(out) :: err
+  real(R8), intent(in), optional :: RT, AT(:)
+
+  call session%destroy()
+  err = CVODE_SESSION_INVALID
+  if (n <= 0) return
+  if (present(AT)) then
+    if (size(AT) /= n) return
+  end if
+
+  allocate(session%atol(n))
+  session%atol = 1.e-10_R8
+  session%rtol = 1.e-4_R8
+  if (present(AT)) session%atol = AT
+  if (present(RT)) session%rtol = RT
+  session%neq = n
+  session%ready = .true.
+  err = 0
+end subroutine initialize_cvode_session
+
+
+subroutine reject_cvode_session_assignment(lhs,rhs)
+  class(cvode_session_t), intent(inout) :: lhs
+  class(cvode_session_t), intent(in) :: rhs
+
+  write(*,'(a)') 'CVODE session objects cannot be assigned'
+  stop 1
+end subroutine reject_cvode_session_assignment
+
+
+subroutine run_cvode_session(session,t1,t2,var,fcn,err,hmax)
+  implicit none
+  class(cvode_session_t), intent(inout) :: session
+  real(R8), intent(in) :: t1, t2
+  real(R8), intent(inout) :: var(:)
+  procedure(cvode_fcn_if) :: fcn
+  integer, intent(out) :: err
+  real(R8), intent(in), optional :: hmax
+  real(R8), pointer :: ydata(:)
+  integer(c_int) :: retval
+  real(c_double) :: tret(1)
+  real(c_double) :: max_step
+
+  err = CVODE_SESSION_INVALID
+  if (.not. session%ready .or. size(var) /= session%neq) return
+
+  if (.not. session%initialized) then
+    call create_cvode_resources(session,t1,var,fcn,err)
+    if (err /= 0) return
+  else
+    session%ctx%fcn => fcn
+    ydata => FN_VGetArrayPointer(session%sunvec_y)
+    ydata = var
+    retval = FCVodeReInit(session%cvode_mem,t1,session%sunvec_y)
+    if (retval /= 0) then
+      err = int(retval)
+      return
+    end if
+  end if
+
+  max_step = 0._c_double
+  if (present(hmax)) max_step = hmax
+  retval = FCVodeSetMaxStep(session%cvode_mem,max_step)
+  if (retval /= 0) then
+    err = int(retval)
+    return
+  end if
+
+  retval = FCVode(session%cvode_mem,t2,session%sunvec_y,tret(1),CV_NORMAL)
+  err = int(retval)
+  ydata => FN_VGetArrayPointer(session%sunvec_y)
+  var = ydata
+end subroutine run_cvode_session
+
+
+subroutine advance_cvode_session(session,t2,var,fcn,err,hmax)
+  implicit none
+  class(cvode_session_t), intent(inout) :: session
+  real(R8), intent(in) :: t2
+  real(R8), intent(inout) :: var(:)
+  procedure(cvode_fcn_if) :: fcn
+  integer, intent(out) :: err
+  real(R8), intent(in), optional :: hmax
+  real(R8), pointer :: ydata(:)
+  real(c_double) :: tret(1), max_step
+  integer(c_int) :: retval
+
+  err = CVODE_SESSION_INVALID
+  if (.not. session%ready .or. .not. session%initialized .or. size(var) /= session%neq) return
+
+  session%ctx%fcn => fcn
+  max_step = 0._c_double
+  if (present(hmax)) max_step = hmax
+  retval = FCVodeSetMaxStep(session%cvode_mem,max_step)
+  if (retval /= 0) then
+    err = int(retval)
+    return
+  end if
+
+  retval = FCVode(session%cvode_mem,t2,session%sunvec_y,tret(1),CV_NORMAL)
+  err = int(retval)
+  ydata => FN_VGetArrayPointer(session%sunvec_y)
+  var = ydata
+end subroutine advance_cvode_session
+
+
+subroutine create_cvode_resources(session,t0,var,fcn,err)
+  implicit none
+  class(cvode_session_t), intent(inout) :: session
+  real(R8), intent(in) :: t0, var(:)
+  procedure(cvode_fcn_if) :: fcn
+  integer, intent(out) :: err
+  integer(c_int) :: retval
+  integer(c_int64_t) :: neq
+  real(c_double), pointer :: ydata(:), atol_data(:)
+
+  err = CVODE_SESSION_INVALID
+  neq = int(session%neq,c_int64_t)
+
+  retval = FSUNContext_Create(SUN_COMM_NULL,session%sunctx)
+  if (retval /= 0) then
+    err = int(retval)
+    call session%destroy()
+    return
+  end if
+
+  session%sunvec_y => FN_VNew_Serial(neq,session%sunctx)
+  session%sunvec_av => FN_VNew_Serial(neq,session%sunctx)
+  if (.not. associated(session%sunvec_y) .or. .not. associated(session%sunvec_av)) then
+    call session%destroy()
+    return
+  end if
+  ydata => FN_VGetArrayPointer(session%sunvec_y)
+  atol_data => FN_VGetArrayPointer(session%sunvec_av)
+  ydata = var
+  atol_data = session%atol
+
+  allocate(session%ctx)
+  session%ctx%fcn => fcn
+  session%ctx%neq = session%neq
+
+  session%cvode_mem = FCVodeCreate(CV_BDF,session%sunctx)
+  if (.not. c_associated(session%cvode_mem)) then
+    call session%destroy()
+    return
+  end if
+  retval = FCVodeInit(session%cvode_mem,c_funloc(cvode_rhs),t0,session%sunvec_y)
+  if (retval /= 0) then
+    err = int(retval)
+    call session%destroy()
+    return
+  end if
+  retval = FCVodeSetUserData(session%cvode_mem,c_loc(session%ctx))
+  if (retval /= 0) then
+    err = int(retval)
+    call session%destroy()
+    return
+  end if
+  retval = FCVodeSVtolerances(session%cvode_mem,session%rtol,session%sunvec_av)
+  if (retval /= 0) then
+    err = int(retval)
+    call session%destroy()
+    return
+  end if
+  retval = FCVodeSetMaxNumSteps(session%cvode_mem,10000_c_long)
+  if (retval /= 0) then
+    err = int(retval)
+    call session%destroy()
+    return
+  end if
+
+  session%sunmat_A => FSUNDenseMatrix(neq,neq,session%sunctx)
+  if (.not. associated(session%sunmat_A)) then
+    call session%destroy()
+    return
+  end if
+  session%sunlinsol_LS => FSUNLinSol_Dense(session%sunvec_y,session%sunmat_A,session%sunctx)
+  if (.not. associated(session%sunlinsol_LS)) then
+    call session%destroy()
+    return
+  end if
+  retval = FCVodeSetLinearSolver(session%cvode_mem,session%sunlinsol_LS,session%sunmat_A)
+  if (retval /= 0) then
+    err = int(retval)
+    call session%destroy()
+    return
+  end if
+
+  session%sunnonlin_NLS => FSUNNonlinSol_Newton(session%sunvec_y,session%sunctx)
+  if (.not. associated(session%sunnonlin_NLS)) then
+    call session%destroy()
+    return
+  end if
+  retval = FCVodeSetNonlinearSolver(session%cvode_mem,session%sunnonlin_NLS)
+  if (retval /= 0) then
+    err = int(retval)
+    call session%destroy()
+    return
+  end if
+
+  session%initialized = .true.
+  err = 0
+end subroutine create_cvode_resources
+
+
+subroutine destroy_cvode_session(session)
+  class(cvode_session_t), intent(inout) :: session
+  integer(c_int) :: retval
+
+  if (c_associated(session%cvode_mem)) call FCVodeFree(session%cvode_mem)
+  if (associated(session%sunnonlin_NLS)) retval = FSUNNonlinSolFree(session%sunnonlin_NLS)
+  if (associated(session%sunlinsol_LS)) retval = FSUNLinSolFree(session%sunlinsol_LS)
+  if (associated(session%sunmat_A)) call FSUNMatDestroy(session%sunmat_A)
+  if (associated(session%sunvec_y)) call FN_VDestroy(session%sunvec_y)
+  if (associated(session%sunvec_av)) call FN_VDestroy(session%sunvec_av)
+  if (c_associated(session%sunctx)) retval = FSUNContext_Free(session%sunctx)
+  if (associated(session%ctx)) deallocate(session%ctx)
+  if (allocated(session%atol)) deallocate(session%atol)
+  session%neq = 0
+  session%rtol = 1.e-4_R8
+  session%ready = .false.
+  session%initialized = .false.
+  session%cvode_mem = c_null_ptr
+  session%sunctx = c_null_ptr
+  nullify(session%sunvec_y,session%sunvec_av,session%sunmat_A,session%sunlinsol_LS,session%sunnonlin_NLS,session%ctx)
+end subroutine destroy_cvode_session
+
+
+subroutine finalize_cvode_session(session)
+  type(cvode_session_t), intent(inout) :: session
+  call session%destroy()
+end subroutine finalize_cvode_session
+
+
 !> `jac`/`IJAC` are inert here: CVODES takes its Jacobian through FCVodeSetJacFn
 !> as a C-interoperable callback, not through the argument list.
 recursive subroutine wrap_cvode(n,t1,t2,var,fcn,jac,IJAC,err,hmax,solout)
-  use, intrinsic :: iso_c_binding
-  use fsundials_core_mod
-  use fcvodes_mod                   ! Fortran interface to CVODES
-  use fnvector_serial_mod           ! Fortran interface to serial N_Vector
-  use fsunmatrix_dense_mod          ! Fortran interface to dense SUNMatrix
-  use fsunlinsol_dense_mod          ! Fortran interface to dense SUNLinearSolver
-  use fsunnonlinsol_newton_mod
   use interface_definitions, only : solout_if, jac_if
   implicit none
   integer, intent(in)            :: n
@@ -599,72 +871,12 @@ recursive subroutine wrap_cvode(n,t1,t2,var,fcn,jac,IJAC,err,hmax,solout)
   real(R8), intent(in), optional :: hmax
   procedure(solout_if), optional :: solout
   external :: fcn
-  ! specific
-  type(N_Vector), pointer :: sunvec_y      ! sundials solution vector
-  type(N_Vector), pointer :: sunvec_f      ! sundials solution vector
-  type(N_Vector), pointer :: sunvec_av     ! sundials tolerance vector
-  type(SUNMatrix), pointer :: sunmat_A      ! sundials matrix
-  type(SUNLinearSolver), pointer :: sunlinsol_LS  ! sundials linear solver
-  type(SUNNonLinearSolver), pointer :: sunnonlin_NLS ! sundials nonlinear solver
-  type(c_ptr)                       :: cvode_mem     ! CVode memory
-  type(c_ptr)                       :: sunctx        ! SUNDIALS simulation context
-  type(cvode_ctx_t), target         :: ctx           ! RHS context, see cvode_rhs
-  real(R8)                          :: fval(n), tret(1)
-  integer(c_int)                    :: retval
-  integer(c_int64_t)                :: neq
+  type(cvode_session_t) :: session
 
-  neq = int(n, c_int64_t)
-
-  retval = FSUNContext_Create(SUN_COMM_NULL, sunctx)
-
-  sunvec_y => FN_VMake_Serial(neq, var, sunctx)
-  sunvec_f => FN_VMake_Serial(neq, fval, sunctx)
-  sunvec_av => FN_VMake_Serial(neq, ATOL, sunctx)
-
-  ! Call FCVodeCreate and FCVodeInit to create and initialize CVode memory
-  ctx%fcn => fcn
-  ctx%neq = n
-
-  cvode_mem = FCVodeCreate(CV_BDF, sunctx)
-  retval = FCVodeInit(cvode_mem, c_funloc(cvode_rhs), t1, sunvec_y)
-  retval = FCVodeSetUserData(cvode_mem, c_loc(ctx))
-
-  ! Set tolerances and maxstep
-  retval = FCVodeSVtolerances(cvode_mem, RTOL(1), sunvec_av)
-  retval = FCVodeSetMaxNumSteps(cvode_mem, int(IWORK_global(1), c_long))
-
-  ! Create dense SUNMatrix for use in linear solves
-  sunmat_A => FSUNDenseMatrix(neq, neq, sunctx)
-  ! Create dense SUNLinearSolver object
-  sunlinsol_LS => FSUNLinSol_Dense(sunvec_y, sunmat_A, sunctx)
-  ! Attach the matrix and linear solver
-  retval = FCVodeSetLinearSolver(cvode_mem, sunlinsol_LS, sunmat_A)
-  ! Use Newton non-linear solver
-  sunnonlin_NLS => FSUNNonlinSol_Newton(sunvec_y, sunctx)
-  retval = FCVodeSetNonlinearSolver(cvode_mem, sunnonlin_NLS)
-  ! Assign Jacobian
-  !retval = FCVodeSetJacFn(cvode_mem, c_funloc(jac))
-
-  if (present(hmax)) &
-    retval =  FCVodeSetMaxStep(cvode_mem, hmax)
-
-  ! A STOP here would kill the whole run from inside the caller's parallel
-  ! region: hand the CVODE status back instead (negative = failure).
-  retval = FCVode(cvode_mem, t2, sunvec_y, tret(1), CV_NORMAL)
-  err = int(retval)
-
-  !call PrintFinalStats(cvode_mem)
-
-  ! free memory (this runs once per call, so anything left here leaks per cell)
-  call FCVodeFree(cvode_mem)
-  retval = FSUNNonlinSolFree(sunnonlin_NLS)
-  retval = FSUNLinSolFree(sunlinsol_LS)
-  call FSUNMatDestroy(sunmat_A)
-  call FN_VDestroy(sunvec_y)
-  call FN_VDestroy(sunvec_f)
-  call FN_VDestroy(sunvec_av)
-  retval = FSUNContext_Free(sunctx)
-
+  call session%initialize(n,err,RT=RTOL(1),AT=ATOL)
+  if (err /= 0) return
+  call session%run(t1,t2,var,fcn,err,hmax)
+  call session%destroy()
 
 contains
 
@@ -769,9 +981,6 @@ end subroutine wrap_cvode
 !> pointer to an internal procedure carries its host link through a trampoline,
 !> which breaks when several threads integrate at once.
 recursive integer(c_int) function cvode_rhs(t, sunvec_y, sunvec_f, user_data) result(ierr) bind(C)
-  use, intrinsic :: iso_c_binding
-  use fsundials_core_mod
-  use fnvector_serial_mod
   implicit none
   real(c_double), value :: t         ! current time
   type(N_Vector)        :: sunvec_y  ! solution N_Vector

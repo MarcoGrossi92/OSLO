@@ -6,7 +6,11 @@ All notable changes to OSLO are listed here. The format follows
 
 ## [Unreleased]
 
-## [1.1.2] - 2026-12-10
+### Added
+
+- A reusable CVODE session for repeated integrations, without shared solver state.
+
+## [1.1.2] - 2026-12-09
 
 ### Added
 

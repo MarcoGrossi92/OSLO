@@ -157,6 +157,7 @@ Each program checks its results and stops with a nonzero exit status when one is
 | `OSLO.fatode_ros_disabled.*` | (ifx with OpenMP) `setup_odesolver` refuses each of FATODE's Rosenbrock solvers               |
 | `OSLO.sdirk4_jacobian_step` | `H-sdirk4` perturbs each variable for its finite-difference Jacobian by the step of double precision |
 | `OSLO.sdirk4_trial_nan` | `H-sdirk4` rejects a step whose trial state has no right-hand side (a NaN): no NaN returned, no false success |
+| `OSLO.cvode_session` | Reuses CVODE resources across calls and keeps independent sessions isolated |
 | `OSLO.radau5_last_step` | H-radau5 ends every call at its end time with success, also when a step not flagged as the last one rounds onto it |
 
 GitHub Actions (`.github/workflows/tests.yml`) builds OSLO and runs the suite on every pull request into `main`, in
@@ -188,6 +189,23 @@ integer :: err
 
 call setup_odesolver(N=neq, solver='dvodef90', RT=rtol, AT=atol)
 call run_odesolver(neq, t, tout, y, Fgeneral, err)
+```
+
+SUNDIALS-enabled builds also provide a caller-owned CVODE session, reusing the SUNDIALS context, vectors, linear solver,
+and CVODE memory. `run` initializes or reinitializes CVODE with the supplied start time and state, for example when
+starting a different cell. `advance` continues the current integration without resetting its BDF history. The relative
+tolerance is a scalar, as required by CVODE's scalar-vector tolerance mode; the absolute tolerance is a vector. Sessions
+own their resources and reject assignment; use separate sessions for independent integrations. They are finalized
+automatically when they leave scope, or can be explicitly destroyed:
+
+```fortran
+type(cvode_session_t) :: cvode
+real(8) :: rtol, atol(neq)
+integer :: err
+call cvode%initialize(neq, err, RT=rtol, AT=atol)
+call cvode%run(t, tout, y, Fgeneral, err)
+call cvode%advance(tout, y, Fgeneral, err)
+call cvode%destroy()
 ```
 
 ### Linking Against OSLO
